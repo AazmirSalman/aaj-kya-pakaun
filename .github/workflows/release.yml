@@ -1,0 +1,50 @@
+# Push to main: deploy recipe worker, build APK (artifact), deploy web to Cloudflare Pages.
+# Repo secrets: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, GEMINI_API_KEY.
+name: release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy recipe worker
+        id: worker
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: worker
+          secrets: GEMINI_API_KEY
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+      - run: flutter test
+      - run: flutter build apk --release --dart-define=WORKER_URL=${{ steps.worker.outputs.deployment-url }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aaj-kya-pakaun-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+
+      - run: flutter build web --release --dart-define=WORKER_URL=${{ steps.worker.outputs.deployment-url }}
+      - name: Deploy web to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          preCommands: npx wrangler pages project create aaj-kya-pakaun --production-branch main || true
+          command: pages deploy build/web --project-name aaj-kya-pakaun --branch main
